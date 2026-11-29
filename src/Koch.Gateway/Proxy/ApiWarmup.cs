@@ -37,7 +37,10 @@ public sealed partial class ApiWarmup(
 
     public Task StopAsync(CancellationToken cancellationToken)
     {
-        shutdown.Cancel();
+        lock (gate)
+        {
+            if (!disposed) shutdown.Cancel();
+        }
         return Task.CompletedTask;
     }
 
@@ -47,9 +50,9 @@ public sealed partial class ApiWarmup(
         {
             if (disposed) return;
             disposed = true;
+            shutdown.Cancel();
+            shutdown.Dispose();
         }
-        shutdown.Cancel();
-        shutdown.Dispose();
     }
 
     public void Wake()
@@ -68,16 +71,24 @@ public sealed partial class ApiWarmup(
     {
         try
         {
-            using var client = httpClients.CreateClient(ClientName);
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token);
-            timeout.CancelAfter(RequestTimeout);
-            using var response = await client.GetAsync(uri, timeout.Token);
+            CancellationTokenSource timeout;
+            lock (gate)
+            {
+                if (disposed) return;
+                timeout = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token);
+            }
+            using (timeout)
+            {
+                timeout.CancelAfter(RequestTimeout);
+                using var client = httpClients.CreateClient(ClientName);
+                using var response = await client.GetAsync(uri, timeout.Token);
+            }
         }
         catch (HttpRequestException e)
         {
             WarmupFailed(logger, e);
         }
-        catch (OperationCanceledException)
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
         {
             // Host shutdown or warm-up timeout; normal during cold-start races.
         }

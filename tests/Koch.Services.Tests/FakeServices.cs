@@ -32,7 +32,7 @@ public sealed class FakeServices : HttpMessageHandler, IForwarderHttpClientFacto
     }
 }
 
-public sealed class WarmupSpy : HttpMessageHandler
+public sealed class WarmupSpy
 {
     private readonly List<Uri> requests = [];
 
@@ -41,9 +41,14 @@ public sealed class WarmupSpy : HttpMessageHandler
         get { lock (requests) return [.. requests]; }
     }
 
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    public HttpMessageHandler Handler() => new SpyHandler(requests);
+
+    private sealed class SpyHandler(List<Uri> requests) : HttpMessageHandler
     {
-        lock (requests) requests.Add(request.RequestUri!);
-        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            lock (requests) requests.Add(request.RequestUri!);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        }
     }
 }

@@ -21,11 +21,7 @@ public sealed class GatewayTests(WebApplicationFactory<EasyAuth> factory) : ICla
     private readonly WarmupSpy warmup = new();
     private readonly FakeTimeProvider clock = new(new DateTimeOffset(2026, 11, 22, 9, 0, 0, TimeSpan.Zero));
 
-    public void Dispose()
-    {
-        services.Dispose();
-        warmup.Dispose();
-    }
+    public void Dispose() => services.Dispose();
 
     private HttpClient Gateway(bool easyAuth = true) => factory.WithWebHostBuilder(host =>
     {
@@ -36,7 +32,7 @@ public sealed class GatewayTests(WebApplicationFactory<EasyAuth> factory) : ICla
         {
             test.AddSingleton<TimeProvider>(clock);
             test.AddSingleton<IForwarderHttpClientFactory>(services);
-            test.AddHttpClient(ApiWarmup.ClientName).ConfigurePrimaryHttpMessageHandler(() => warmup);
+            test.AddHttpClient(ApiWarmup.ClientName).ConfigurePrimaryHttpMessageHandler(() => warmup.Handler());
         });
     }).CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false });
 
@@ -174,7 +170,7 @@ public sealed class GatewayTests(WebApplicationFactory<EasyAuth> factory) : ICla
             host.UseSetting("Koch:Members", Member);
             host.UseSetting("Services:Api", "http://kochbuch-api");
             host.ConfigureTestServices(test =>
-                test.AddHttpClient(ApiWarmup.ClientName).ConfigurePrimaryHttpMessageHandler(() => warmup));
+                test.AddHttpClient(ApiWarmup.ClientName).ConfigurePrimaryHttpMessageHandler(() => warmup.Handler()));
         });
 
         var response = await gateway.CreateClient().GetAsync(new Uri("/healthz", UriKind.Relative));

@@ -10,14 +10,12 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Koch.Services.Tests;
 
-public sealed class PhotoTests(WebApplicationFactory<EasyAuth> factory) : IClassFixture<WebApplicationFactory<EasyAuth>>, IDisposable
+public sealed class PhotoTests(WebApplicationFactory<EasyAuth> factory) : IClassFixture<WebApplicationFactory<EasyAuth>>
 {
     private const string Member = "8a1c0e52-member";
     private static readonly Guid Photo = new("3c9e8f10-5a1b-4c2d-8e3f-4a5b6c7d8e9f");
 
     private readonly WarmupSpy warmup = new();
-
-    public void Dispose() => warmup.Dispose();
 
     private sealed class FakeStorage : IPhotoStorage
     {
@@ -39,7 +37,7 @@ public sealed class PhotoTests(WebApplicationFactory<EasyAuth> factory) : IClass
         host.ConfigureTestServices(services =>
         {
             services.AddSingleton<IPhotoStorage>(new FakeStorage());
-            services.AddHttpClient(ApiWarmup.ClientName).ConfigurePrimaryHttpMessageHandler(() => warmup);
+            services.AddHttpClient(ApiWarmup.ClientName).ConfigurePrimaryHttpMessageHandler(() => warmup.Handler());
         });
     }).CreateClient();
 
