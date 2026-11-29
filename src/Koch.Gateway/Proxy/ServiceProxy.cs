@@ -16,6 +16,10 @@ public static class ServiceProxy
 
     public static IServiceCollection AddServiceProxy(this IServiceCollection services)
     {
+        services.AddHttpClient(ApiWarmup.ClientName);
+        services.AddSingleton<ApiWarmup>();
+        services.AddSingleton<IApiWarmup>(sp => sp.GetRequiredService<ApiWarmup>());
+        services.AddHostedService(sp => sp.GetRequiredService<ApiWarmup>());
         services.AddReverseProxy().AddTransforms(context => context.AddRequestTransform(ForwardUser));
         services.AddSingleton<IProxyConfigProvider>(provider =>
         {

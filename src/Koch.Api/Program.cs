@@ -1,3 +1,4 @@
+using Azure.Core;
 using Azure.Identity;
 using Azure.Monitor.OpenTelemetry.AspNetCore;
 using Azure.Storage.Blobs;
@@ -21,21 +22,31 @@ if (builder.Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"] is { Length: 
 builder.Services.AddGatewayUser();
 builder.Services.AddHealthChecks();
 
-IDocumentRows CreateStore(IServiceProvider sp, string name)
+builder.Services.AddSingleton(sp =>
 {
     var config = sp.GetRequiredService<IConfiguration>();
-    var logger = sp.GetRequiredService<ILogger<BlobDocumentRows>>();
     if (config["Storage:BlobServiceUri"] is { Length: > 0 } uri)
-        return new BlobDocumentRows(new BlobServiceClient(new Uri(uri), new DefaultAzureCredential()).GetBlobContainerClient("documents"), $"{name}.json", logger);
+    {
+        TokenCredential credential = config["AZURE_CLIENT_ID"] is { Length: > 0 } clientId
+            ? new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(clientId))
+            : new DefaultAzureCredential();
+        return new DocumentContainer(new BlobServiceClient(new Uri(uri), credential).GetBlobContainerClient("documents"));
+    }
     if (config["Storage:ConnectionString"] is { Length: > 0 } cs)
-        return new BlobDocumentRows(new BlobServiceClient(cs).GetBlobContainerClient("documents"), $"{name}.json", logger);
+        return new DocumentContainer(new BlobServiceClient(cs).GetBlobContainerClient("documents"));
     if (builder.Environment.IsDevelopment())
-        return new FileDocumentRows(Path.Combine(builder.Environment.ContentRootPath, ".dev-data", $"{name}.json"));
+        return new DocumentContainer(null);
     throw new InvalidOperationException("The configuration value Storage:BlobServiceUri is missing.");
-}
+});
+
+IDocumentRows CreateStore(IServiceProvider sp, string name) =>
+    sp.GetRequiredService<DocumentContainer>().Client is { } container
+        ? new BlobDocumentRows(container, $"{name}.json", sp.GetRequiredService<ILogger<BlobDocumentRows>>())
+        : new FileDocumentRows(Path.Combine(builder.Environment.ContentRootPath, ".dev-data", $"{name}.json"));
 
 builder.Services.AddKeyedSingleton("recipes", (sp, _) => CreateStore(sp, "recipes"));
 builder.Services.AddKeyedSingleton("shopping", (sp, _) => CreateStore(sp, "shopping"));
+builder.Services.AddHostedService<StorageWarmup>();
 
 var app = builder.Build();
 
@@ -53,3 +64,5 @@ api.MapPost("/recipes/sync", Koch.Api.Recipes.SyncEndpoint.Handle);
 api.MapPost("/shopping/sync", Koch.Api.Shopping.SyncEndpoint.Handle);
 
 app.Run();
+
+internal sealed record DocumentContainer(BlobContainerClient? Client);

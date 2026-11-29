@@ -3,16 +3,21 @@ using System.Net.Http.Json;
 using Koch.Contracts;
 using Koch.Gateway.Account;
 using Koch.Gateway.Photos;
+using Koch.Gateway.Proxy;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Koch.Services.Tests;
 
-public sealed class PhotoTests(WebApplicationFactory<EasyAuth> factory) : IClassFixture<WebApplicationFactory<EasyAuth>>
+public sealed class PhotoTests(WebApplicationFactory<EasyAuth> factory) : IClassFixture<WebApplicationFactory<EasyAuth>>, IDisposable
 {
     private const string Member = "8a1c0e52-member";
     private static readonly Guid Photo = new("3c9e8f10-5a1b-4c2d-8e3f-4a5b6c7d8e9f");
+
+    private readonly WarmupSpy warmup = new();
+
+    public void Dispose() => warmup.Dispose();
 
     private sealed class FakeStorage : IPhotoStorage
     {
@@ -31,7 +36,11 @@ public sealed class PhotoTests(WebApplicationFactory<EasyAuth> factory) : IClass
         host.UseSetting("Koch:EasyAuth", "true");
         host.UseSetting("Services:Api", "http://kochbuch-api");
         host.UseSetting("Photos:BlobServiceUri", "https://stkochbuch.blob.core.windows.net/");
-        host.ConfigureTestServices(services => services.AddSingleton<IPhotoStorage>(new FakeStorage()));
+        host.ConfigureTestServices(services =>
+        {
+            services.AddSingleton<IPhotoStorage>(new FakeStorage());
+            services.AddHttpClient(ApiWarmup.ClientName).ConfigurePrimaryHttpMessageHandler(() => warmup);
+        });
     }).CreateClient();
 
     private static async Task<HttpResponseMessage> Send(HttpClient gateway, HttpMethod method, string path, string? user)

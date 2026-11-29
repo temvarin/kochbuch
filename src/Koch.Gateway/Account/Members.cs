@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Koch.Contracts;
+using Koch.Gateway.Proxy;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 
@@ -31,14 +32,16 @@ public static class Members
     /// app asks at every start, which is when the session cookie gets its expiry date.
     /// </summary>
     public static RouteHandlerBuilder MapWhoAmI(this IEndpointRouteBuilder app) => app.MapGet("/api/whoami",
-        async (HttpContext context, IAuthorizationService authorization, TimeProvider clock) =>
+        async (HttpContext context, IAuthorizationService authorization, TimeProvider clock, IApiWarmup warmup) =>
         {
             EasyAuth.KeepSession(context, clock);
             var user = context.User;
+            var isMember = (await authorization.AuthorizeAsync(user, Policy)).Succeeded;
+            if (isMember) warmup.Wake();
             var me = new WhoAmI(
                 user.FindFirstValue(ClaimTypes.NameIdentifier)!,
                 user.Identity?.Name ?? "",
-                (await authorization.AuthorizeAsync(user, Policy)).Succeeded);
+                isMember);
             return Results.Json(me, GatewayJson.Default.WhoAmI);
         })
         .RequireAuthorization();

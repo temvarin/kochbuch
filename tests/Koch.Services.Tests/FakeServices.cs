@@ -31,3 +31,19 @@ public sealed class FakeServices : HttpMessageHandler, IForwarderHttpClientFacto
         });
     }
 }
+
+public sealed class WarmupSpy : HttpMessageHandler
+{
+    private readonly List<Uri> requests = [];
+
+    public IReadOnlyList<Uri> Requests
+    {
+        get { lock (requests) return [.. requests]; }
+    }
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        lock (requests) requests.Add(request.RequestUri!);
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+    }
+}

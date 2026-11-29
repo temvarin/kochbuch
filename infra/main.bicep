@@ -156,7 +156,7 @@ resource apiApp 'Microsoft.App/containerApps@2025-01-01' = {
           ]
           probes: [
             { type: 'Liveness', httpGet: { path: '/healthz', port: 8080 }, periodSeconds: 30 }
-            { type: 'Startup', httpGet: { path: '/healthz', port: 8080 }, periodSeconds: 2, failureThreshold: 30 }
+            { type: 'Startup', httpGet: { path: '/healthz', port: 8080 }, periodSeconds: 2, timeoutSeconds: 3, failureThreshold: 30 }
           ]
         }
       ]
@@ -207,7 +207,7 @@ resource gatewayApp 'Microsoft.App/containerApps@2025-01-01' = {
           ]
           probes: [
             { type: 'Liveness', httpGet: { path: '/healthz', port: 8080 }, periodSeconds: 30 }
-            { type: 'Startup', httpGet: { path: '/healthz', port: 8080 }, periodSeconds: 2, failureThreshold: 30 }
+            { type: 'Startup', httpGet: { path: '/healthz', port: 8080 }, periodSeconds: 2, timeoutSeconds: 3, failureThreshold: 30 }
           ]
         }
       ]

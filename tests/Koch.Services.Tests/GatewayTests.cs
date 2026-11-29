@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using Koch.Contracts;
 using Koch.Gateway.Account;
+using Koch.Gateway.Proxy;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -17,9 +18,14 @@ public sealed class GatewayTests(WebApplicationFactory<EasyAuth> factory) : ICla
     private const string Stranger = "f39b77d0-stranger";
 
     private readonly FakeServices services = new();
+    private readonly WarmupSpy warmup = new();
     private readonly FakeTimeProvider clock = new(new DateTimeOffset(2026, 11, 22, 9, 0, 0, TimeSpan.Zero));
 
-    public void Dispose() => services.Dispose();
+    public void Dispose()
+    {
+        services.Dispose();
+        warmup.Dispose();
+    }
 
     private HttpClient Gateway(bool easyAuth = true) => factory.WithWebHostBuilder(host =>
     {
@@ -30,6 +36,7 @@ public sealed class GatewayTests(WebApplicationFactory<EasyAuth> factory) : ICla
         {
             test.AddSingleton<TimeProvider>(clock);
             test.AddSingleton<IForwarderHttpClientFactory>(services);
+            test.AddHttpClient(ApiWarmup.ClientName).ConfigurePrimaryHttpMessageHandler(() => warmup);
         });
     }).CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false });
 
@@ -166,6 +173,8 @@ public sealed class GatewayTests(WebApplicationFactory<EasyAuth> factory) : ICla
                 "InstrumentationKey=00000000-0000-0000-0000-000000000000;IngestionEndpoint=http://127.0.0.1:9/");
             host.UseSetting("Koch:Members", Member);
             host.UseSetting("Services:Api", "http://kochbuch-api");
+            host.ConfigureTestServices(test =>
+                test.AddHttpClient(ApiWarmup.ClientName).ConfigurePrimaryHttpMessageHandler(() => warmup));
         });
 
         var response = await gateway.CreateClient().GetAsync(new Uri("/healthz", UriKind.Relative));
@@ -183,5 +192,33 @@ public sealed class GatewayTests(WebApplicationFactory<EasyAuth> factory) : ICla
         var cookie = SetCookieHeaderValue.ParseList([.. response.Headers.GetValues("Set-Cookie")]).Single();
         Assert.Equal("abc%2Bdef", cookie.Value.ToString());
         Assert.Equal(clock.GetUtcNow() + TimeSpan.FromDays(30), cookie.Expires);
+    }
+
+    [Fact]
+    public void Gateway_startup_wakes_the_api_in_the_background()
+    {
+        _ = Gateway();
+
+        Assert.Equal([new Uri("http://kochbuch-api/healthz")], warmup.Requests);
+    }
+
+    [Fact]
+    public async Task Whoami_wakes_the_api_only_for_members_and_respects_the_cooldown()
+    {
+        var gateway = Gateway();
+        Assert.Single(warmup.Requests);
+
+        // Within cooldown: another call does not ping again.
+        await Get(gateway, "/api/whoami", Member);
+        Assert.Single(warmup.Requests);
+
+        // After cooldown: strangers do not wake the API; members do.
+        clock.Advance(ApiWarmup.Cooldown);
+        await Get(gateway, "/api/whoami", Stranger);
+        Assert.Single(warmup.Requests);
+
+        await Get(gateway, "/api/whoami", Member);
+        Assert.Equal(2, warmup.Requests.Count);
+        Assert.All(warmup.Requests, uri => Assert.Equal(new Uri("http://kochbuch-api/healthz"), uri));
     }
 }
