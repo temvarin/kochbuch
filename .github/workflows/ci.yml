@@ -106,4 +106,5 @@ jobs:
           curl -fsS "$URL/" | grep -q '<title>Kochbuch'
           [ "$(curl -s -o /dev/null -w '%{http_code}' "$URL/api/whoami")" = 401 ]
           [ "$(curl -s -o /dev/null -w '%{http_code}' "$URL/api/recipes/status")" = 401 ]
+          [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$URL/api/recipes/scan")" = 401 ]
           [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$URL/api/shopping/sync")" = 401 ]

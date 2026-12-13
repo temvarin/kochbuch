@@ -292,7 +292,10 @@ main h2.display { font-size: 16px; margin: 22px 0 10px; }
 .edit-lines .amount { min-width: 4.5em; font-weight: 700; }
 .photo { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; margin-bottom: 14px; border: 2px solid var(--ink); border-radius: var(--radius); background: var(--surface); }
 .photo.placeholder { display: grid; place-items: center; color: var(--muted); font-size: 15px; }
-.photo-edit label.btn { cursor: pointer; }
+.photo-edit label.btn, .scan-card label.btn { cursor: pointer; }
+.scan-card label.btn.disabled { border-color: var(--faded-line); box-shadow: 3px 3px 0 var(--faded-line); color: var(--faded); cursor: default; pointer-events: none; }
+.scan-card .hint { margin-bottom: 0; }
+.scan-card p[role="status"], .scan-card p[role="alert"] { margin: 12px 0 0; }
 .photo-edit .btn + .btn { margin-top: 14px; }
 
 /* Shopping list */

@@ -33,6 +33,24 @@ param budgetStartDate string
 @description('Email addresses for the budget alarm.')
 param budgetContactEmails array
 
+@description('AI model name in swedencentral for recipe photo extraction.')
+param aiModelName string = 'gpt-4.1-mini'
+
+@description('AI model version.')
+param aiModelVersion string = '2025-04-14'
+
+@description('Deployment name inside the Azure AI Services account.')
+param aiDeploymentName string = 'recipe-scan'
+
+@description('Deployment SKU for the AI model.')
+param aiDeploymentSku string = 'GlobalStandard'
+
+@description('Token capacity (in thousands TPM) for the AI model deployment.')
+param aiDeploymentCapacity int = 20
+
+@description('Optional reasoning_effort for reasoning models; leave empty for non-reasoning models such as gpt-4.1-mini.')
+param aiReasoningEffort string = ''
+
 var suffix = take(uniqueString(resourceGroup().id), 6)
 var storageName = take('st${replace(namePrefix, '-', '')}${uniqueString(resourceGroup().id)}', 24)
 var blobEndpoint = 'https://${storageName}.blob.${az.environment().suffixes.storage}/'
@@ -44,6 +62,7 @@ var roles = {
   blobDelegator: 'db58b8e5-c6ad-4a2a-8342-4190687cbf4a'
   serviceBusSender: '69a216fc-b8fb-44d8-bc22-1f3c2cd27a39'
   serviceBusReceiver: '4f6d3b9b-027b-4f4c-9142-0e5a2a2247e0'
+  cognitiveServicesOpenAiUser: '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd'
 }
 
 // -----------------------------------------------------------------------------
@@ -151,6 +170,9 @@ resource apiApp 'Microsoft.App/containerApps@2025-01-01' = {
           resources: { cpu: json('0.25'), memory: '0.5Gi' }
           env: [
             { name: 'Storage__BlobServiceUri', value: blobEndpoint }
+            { name: 'Ai__Endpoint', value: aiAccount.properties.endpoint }
+            { name: 'Ai__Deployment', value: aiDeployment.name }
+            { name: 'Ai__ReasoningEffort', value: aiReasoningEffort }
             { name: 'AZURE_CLIENT_ID', value: apiIdentity.properties.clientId }
             { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: insights.properties.ConnectionString }
           ]
@@ -487,6 +509,49 @@ resource noScmPassword 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2
   parent: mediaApp
   name: 'scm'
   properties: { allow: false }
+}
+
+// -----------------------------------------------------------------------------
+// 6. AI Recipe Scan (Microsoft Foundry / Azure OpenAI, Managed Identity, pay-per-token)
+// -----------------------------------------------------------------------------
+
+resource aiAccount 'Microsoft.CognitiveServices/accounts@2024-10-01' = {
+  name: 'ai-${namePrefix}-${suffix}'
+  location: location
+  kind: 'AIServices'
+  sku: { name: 'S0' }
+  properties: {
+    customSubDomainName: 'ai-${namePrefix}-${suffix}'
+    disableLocalAuth: true
+    publicNetworkAccess: 'Enabled'
+  }
+}
+
+resource aiDeployment 'Microsoft.CognitiveServices/accounts/deployments@2024-10-01' = {
+  parent: aiAccount
+  name: aiDeploymentName
+  sku: {
+    name: aiDeploymentSku
+    capacity: aiDeploymentCapacity
+  }
+  properties: {
+    model: {
+      format: 'OpenAI'
+      name: aiModelName
+      version: aiModelVersion
+    }
+    versionUpgradeOption: 'OnceNewDefaultVersionAvailable'
+  }
+}
+
+resource apiAiUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: aiAccount
+  name: guid(aiAccount.id, apiIdentity.id, roles.cognitiveServicesOpenAiUser)
+  properties: {
+    principalId: apiIdentity.properties.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.cognitiveServicesOpenAiUser)
+  }
 }
 
 output gatewayFqdn string = gatewayApp.properties.configuration.ingress.fqdn

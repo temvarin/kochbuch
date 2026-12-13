@@ -35,10 +35,13 @@
         case "check":
             <path d="M5 12l5 5 9-10" />
             break;
+        case "camera":
+            <path d="M4 8h3l2-2h6l2 2h3a1 1 0 011 1v9a1 1 0 01-1 1H4a1 1 0 01-1-1V9a1 1 0 011-1z" /><circle cx="12" cy="13.5" r="3" />
+            break;
     }
 </svg>
 
 @code {
-    /// <summary>book, cart, list, plus, back, close, more, play, user, search, check.</summary>
+    /// <summary>book, cart, list, plus, back, close, more, play, user, search, check, camera.</summary>
     [Parameter, EditorRequired] public string Name { get; set; } = "";
 }

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Koch.Api;
+using Koch.Api.Recipes;
 using Koch.Api.Storage;
 using Koch.Contracts;
 using Koch.Domain.Recipes;
@@ -62,6 +63,7 @@ public sealed class AppServer : IDisposable
             {
                 s.AddKeyedSingleton<IDocumentRows>("recipes", RecipeRows);
                 s.AddKeyedSingleton<IDocumentRows>("shopping", ShoppingRows);
+                s.AddSingleton<IRecipeScanner>(new FakeScanner(this));
             });
         }));
         apiClient = new(() => new HttpMessageInvoker(apiHost.Value.Server.CreateHandler()));
@@ -76,6 +78,15 @@ public sealed class AppServer : IDisposable
     public WhoAmI? User { get; set; } = Anna;
     public Dictionary<string, (byte[] Bytes, string? BlobType)> Uploaded { get; } = [];
     public bool LoseNextAnswer { get; set; }
+    public Func<IReadOnlyList<ScanImage>, CancellationToken, Task<ScannedRecipeJson>>? OnScan { get; set; }
+
+    private sealed class FakeScanner(AppServer owner) : IRecipeScanner
+    {
+        public Task<ScannedRecipeJson> ScanAsync(IReadOnlyList<ScanImage> images, CancellationToken cancellationToken = default) =>
+            owner.OnScan is { } handler
+                ? handler(images, cancellationToken)
+                : throw new RecipeScanUnavailableException("No scan handler configured.");
+    }
 
     public async Task<RecipeBook> BookAsync() => Koch.Api.Recipes.Rows.ToBook(await RecipeRows.WriteAndReadAsync([]));
 

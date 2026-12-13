@@ -24,6 +24,7 @@ public static class ServiceRegistration
         .AddSingleton<ShoppingSync>()
         .AddSingleton<SyncOverview>()
         .AddSingleton<RecipeService>()
+        .AddSingleton<RecipeScanService>()
         .AddSingleton<PhotoService>()
         .AddSingleton<ShoppingService>()
         .AddSingleton<UnitNames>()

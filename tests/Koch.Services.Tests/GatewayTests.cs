@@ -49,6 +49,21 @@ public sealed class GatewayTests(WebApplicationFactory<EasyAuth> factory) : ICla
         return await gateway.SendAsync(request);
     }
 
+    private static async Task<HttpResponseMessage> Post(
+        HttpClient gateway, string path, string? user, string json = "{}")
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(path, UriKind.Relative))
+        {
+            Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json"),
+        };
+        if (user is not null)
+        {
+            request.Headers.Add("X-MS-CLIENT-PRINCIPAL-ID", user);
+            request.Headers.Add("X-MS-CLIENT-PRINCIPAL-NAME", $"{user}@example.com");
+        }
+        return await gateway.SendAsync(request);
+    }
+
     [Theory]
     [InlineData("/api/whoami")]
     [InlineData("/api/recipes/status")]
@@ -59,6 +74,20 @@ public sealed class GatewayTests(WebApplicationFactory<EasyAuth> factory) : ICla
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.Empty(services.Received);
+    }
+
+    [Fact]
+    public async Task Recipe_scan_requires_membership_and_forwards_the_member_id()
+    {
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Post(Gateway(), "/api/recipes/scan", user: null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Post(Gateway(), "/api/recipes/scan", Stranger)).StatusCode);
+        Assert.Empty(services.Received);
+
+        var ok = await Post(Gateway(), "/api/recipes/scan", Member);
+        Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+        var received = Assert.Single(services.Received);
+        Assert.Equal("http://kochbuch-api/recipes/scan", received.Url);
+        Assert.Equal([Member], received.Header(ForwardedUser.Header));
     }
 
     [Theory]

@@ -16,7 +16,9 @@ public sealed class PhotoTests : AppTestContext
         page.Find("[data-testid=title]").Change("Kartoffelsuppe");
         var file = InputFileContent.CreateFromBinary([0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3], "suppe.jpg", contentType: "image/jpeg");
 
-        page.FindComponent<Microsoft.AspNetCore.Components.Forms.InputFile>().UploadFiles(file);
+        page.FindComponents<Microsoft.AspNetCore.Components.Forms.InputFile>()
+            .Single(c => c.Markup.Contains("photo-input", StringComparison.Ordinal))
+            .UploadFiles(file);
         page.WaitForAssertion(() => Assert.Contains("Anderes Foto", page.Markup));
 
         page.Find("[data-testid=save]").Click();
@@ -35,7 +37,8 @@ public sealed class PhotoTests : AppTestContext
         var page = Render<RecipeEdit>();
         page.Find("[data-testid=title]").Change("Kartoffelsuppe");
 
-        page.FindComponent<Microsoft.AspNetCore.Components.Forms.InputFile>()
+        page.FindComponents<Microsoft.AspNetCore.Components.Forms.InputFile>()
+            .Single(c => c.Markup.Contains("photo-input", StringComparison.Ordinal))
             .UploadFiles(InputFileContent.CreateFromBinary([1, 2, 3], "suppe.jpg", contentType: "image/jpeg"));
         page.WaitForAssertion(() => Assert.Contains("Ohne Verbindung", page.Find("[data-testid=photo-error]").TextContent));
         page.Find("[data-testid=save]").Click();

@@ -1,4 +1,5 @@
 using Koch.App.Shell;
+using Koch.Contracts;
 using Koch.Domain.Measures;
 using Koch.Domain.Recipes;
 
@@ -55,6 +56,34 @@ public sealed class RecipeDraft
         Lines.RemoveAt(editing.Value);
         (NewAmount, NewUnit, NewIngredient) = IngredientText.Fields(line);
         return true;
+    }
+
+    public void ApplyScan(ScannedRecipeJson scanned)
+    {
+        Title = scanned.Title;
+        Servings = Math.Clamp(scanned.Servings, 1, Recipe.MaxServings);
+        Notes = scanned.Notes;
+
+        Lines.Clear();
+        foreach (var line in scanned.Lines)
+        {
+            try
+            {
+                Lines.Add(new RecipeLine(line.Ingredient, line.Amount?.ToDomain(), line.Note));
+            }
+            catch (ArgumentException)
+            {
+            }
+        }
+
+        Steps.Clear();
+        foreach (var step in scanned.Steps)
+        {
+            if (!string.IsNullOrWhiteSpace(step)) Steps.Add(new StepText { Text = step });
+        }
+        Steps.Add(new());
+
+        (NewAmount, NewUnit, NewIngredient, editing) = ("", null, "", null);
     }
 
     public Recipe? TryBuild(Guid id, out string? error, UnitLanguage language = UnitLanguage.German)
