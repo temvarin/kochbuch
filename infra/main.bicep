@@ -33,20 +33,11 @@ param budgetStartDate string
 @description('Email addresses for the budget alarm.')
 param budgetContactEmails array
 
-@description('AI model name in swedencentral for recipe photo extraction.')
-param aiModelName string = 'gpt-4.1-mini'
+@description('Name of the existing Azure OpenAI account in the resource group for recipe photo extraction.')
+param aiAccountName string = 'kochbuch-ai'
 
-@description('AI model version.')
-param aiModelVersion string = '2025-04-14'
-
-@description('Deployment name inside the Azure AI Services account.')
+@description('Deployment name inside the Azure OpenAI account.')
 param aiDeploymentName string = 'recipe-scan'
-
-@description('Deployment SKU for the AI model.')
-param aiDeploymentSku string = 'GlobalStandard'
-
-@description('Token capacity (in thousands TPM) for the AI model deployment.')
-param aiDeploymentCapacity int = 20
 
 @description('Optional reasoning_effort for reasoning models; leave empty for non-reasoning models such as gpt-4.1-mini.')
 param aiReasoningEffort string = ''
@@ -512,36 +503,16 @@ resource noScmPassword 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2
 }
 
 // -----------------------------------------------------------------------------
-// 6. AI Recipe Scan (Microsoft Foundry / Azure OpenAI, Managed Identity, pay-per-token)
+// 6. AI Recipe Scan (existing Azure OpenAI account, Managed Identity, pay-per-token)
 // -----------------------------------------------------------------------------
 
-resource aiAccount 'Microsoft.CognitiveServices/accounts@2024-10-01' = {
-  name: 'ai-${namePrefix}-${suffix}'
-  location: location
-  kind: 'AIServices'
-  sku: { name: 'S0' }
-  properties: {
-    customSubDomainName: 'ai-${namePrefix}-${suffix}'
-    disableLocalAuth: true
-    publicNetworkAccess: 'Enabled'
-  }
+resource aiAccount 'Microsoft.CognitiveServices/accounts@2024-10-01' existing = {
+  name: aiAccountName
 }
 
-resource aiDeployment 'Microsoft.CognitiveServices/accounts/deployments@2024-10-01' = {
+resource aiDeployment 'Microsoft.CognitiveServices/accounts/deployments@2024-10-01' existing = {
   parent: aiAccount
   name: aiDeploymentName
-  sku: {
-    name: aiDeploymentSku
-    capacity: aiDeploymentCapacity
-  }
-  properties: {
-    model: {
-      format: 'OpenAI'
-      name: aiModelName
-      version: aiModelVersion
-    }
-    versionUpgradeOption: 'OnceNewDefaultVersionAvailable'
-  }
 }
 
 resource apiAiUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
