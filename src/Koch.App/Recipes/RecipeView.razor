@@ -69,7 +69,7 @@ else
         <ol class="steps">
             @foreach (var step in recipe.Steps)
             {
-                <li>@step</li>
+                <li><StepContent Text="@step" /></li>
             }
         </ol>
     }

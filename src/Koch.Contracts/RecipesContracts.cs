@@ -26,10 +26,10 @@ public sealed record SyncResponseJson(IReadOnlyList<RecipeJson> Recipes);
 
 public static class RecipeScanLimits
 {
-    public const int MaxImages = 3;
+    public const int MaxImages = 10;
     public const int MaxImageBytes = 4 * 1024 * 1024;
-    public const int MaxTotalImageBytes = 10 * 1024 * 1024;
-    public const long MaxRequestBytes = 16 * 1024 * 1024;
+    public const int MaxTotalImageBytes = 20 * 1024 * 1024;
+    public const long MaxRequestBytes = 28_000_000;
 
     public static bool IsAllowedMediaType(string? mediaType) =>
         string.Equals(mediaType, "image/jpeg", StringComparison.OrdinalIgnoreCase)

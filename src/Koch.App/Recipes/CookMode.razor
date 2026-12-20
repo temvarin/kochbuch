@@ -28,7 +28,7 @@ else
         </div>
 
         <p class="display step-count">@Text.StepOf(index + 1, recipe.Steps.Count)</p>
-        <p class="step-text" data-testid="step-text">@step</p>
+        <div class="step-text @(StepFormat.HasBullets(step) ? "structured" : "")" data-testid="step-text"><StepContent Text="@step" /></div>
 
         @if (Needed(recipe, step) is { Count: > 0 } needed)
         {

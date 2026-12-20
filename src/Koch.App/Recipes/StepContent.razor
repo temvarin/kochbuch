@@ -1,0 +1,32 @@
+@{
+    var blocks = StepFormat.Parse(Text);
+}
+@if (blocks.Count == 1 && blocks[0].Bullets is null)
+{
+    @blocks[0].Text
+}
+else
+{
+    for (var i = 0; i < blocks.Count; i++)
+    {
+        var block = blocks[i];
+        if (block.Bullets is { Count: > 0 } bullets)
+        {
+            <ul class="step-bullets">
+                @foreach (var item in bullets)
+                {
+                    <li>@item</li>
+                }
+            </ul>
+        }
+        else if (block.Text is { Length: > 0 } text)
+        {
+            var isLead = i + 1 < blocks.Count && blocks[i + 1].Bullets is not null;
+            <p class="@(isLead ? "step-lead" : "step-para")">@text</p>
+        }
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+}

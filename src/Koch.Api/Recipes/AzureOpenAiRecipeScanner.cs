@@ -23,12 +23,16 @@ public sealed partial class AzureOpenAiRecipeScanner(
 
     private const string SystemPrompt =
         """
-        Extract one cooking recipe from the 1 to 3 provided photo(s). Multiple photos may be consecutive pages of the same recipe.
+        Extract one cooking recipe from the 1 to 10 provided photo(s). Multiple photos may be consecutive pages of the same recipe.
         Preserve the exact original language of the photo(s) for title, ingredient names, notes, and steps — do NOT translate.
         Map each ingredient's unit to one of these exact codes only: g, kg, ml, l, TL, EL, Stück, Dose, Bund, Zehe, Prise, Packung, Scheibe, Glas.
         Put preparation qualifiers (e.g. "festkochend", "fein gehackt", "мелко нарезанный") into "note", keeping "ingredient" clean.
         Set "amount" and "unit" to null for unmeasured ingredients ("nach Geschmack", "по вкусу", "to taste").
         Convert fractions and ranges (e.g. "½", "2–3") to decimal numbers.
+        Group the recipe into 4 to 8 logical cooking phases — one phase per entry in "steps" (never 15–30 tiny single-action steps).
+        For a simple phase (1–2 quick actions), write a concise plain paragraph.
+        For a multi-action phase (3+ actions, e.g. making a sauce or dough), start with a short phase title line ending with ":" followed by 2–5 concise "- " bullet lines (one action per line, no nested bullets, no numbered prefixes).
+        Keep all temperatures, times, and exact ingredient names from "lines" so cook mode highlights them.
         If the photo(s) do not contain a readable recipe, set "readable" to false.
         """;
 
@@ -178,7 +182,10 @@ public sealed partial class AzureOpenAiRecipeScanner(
                     new SchemaArray("array", JsonSerializer.SerializeToElement(lineSchema, AzureOpenAiJson.Default.SchemaObject)),
                     AzureOpenAiJson.Default.SchemaArray),
                 ["steps"] = JsonSerializer.SerializeToElement(
-                    new SchemaArray("array", JsonSerializer.SerializeToElement(new SchemaProperty("string"), AzureOpenAiJson.Default.SchemaProperty)),
+                    new SchemaArray(
+                        "array",
+                        JsonSerializer.SerializeToElement(new SchemaProperty("string"), AzureOpenAiJson.Default.SchemaProperty),
+                        "4 to 8 logical cooking phases. Simple phases are plain paragraphs; multi-action phases use a short lead line ending with ':' followed by concise '- ' bullet lines."),
                     AzureOpenAiJson.Default.SchemaArray),
                 ["notes"] = JsonSerializer.SerializeToElement(new SchemaProperty("string"), AzureOpenAiJson.Default.SchemaProperty),
             },
@@ -246,7 +253,8 @@ internal sealed record SchemaAnyOf([property: JsonPropertyName("anyOf")] SchemaP
 
 internal sealed record SchemaArray(
     [property: JsonPropertyName("type")] string Type,
-    [property: JsonPropertyName("items")] JsonElement Items);
+    [property: JsonPropertyName("items")] JsonElement Items,
+    [property: JsonPropertyName("description"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Description = null);
 
 internal sealed record SchemaObject(
     [property: JsonPropertyName("type")] string Type,

@@ -84,10 +84,11 @@ public sealed class RecipeScanTests(WebApplicationFactory<GatewayUser> factory) 
         Assert.Equal(HttpStatusCode.BadRequest,
             (await PostScan(client, JsonContent.Create(new ScanRecipeRequestJson([]), RecipesJson.Default.ScanRecipeRequestJson))).StatusCode);
 
-        // 4 images (> MaxImages)
-        var fourImages = new ScanRecipeRequestJson(Enumerable.Repeat(new ScanImageJson("image/jpeg", Convert.ToBase64String(ValidJpeg)), 4).ToList());
+        // 11 images (> MaxImages)
+        var tooManyImages = new ScanRecipeRequestJson(
+            Enumerable.Repeat(new ScanImageJson("image/jpeg", Convert.ToBase64String(ValidJpeg)), RecipeScanLimits.MaxImages + 1).ToList());
         Assert.Equal(HttpStatusCode.BadRequest,
-            (await PostScan(client, JsonContent.Create(fourImages, RecipesJson.Default.ScanRecipeRequestJson))).StatusCode);
+            (await PostScan(client, JsonContent.Create(tooManyImages, RecipesJson.Default.ScanRecipeRequestJson))).StatusCode);
 
         // Unsupported MIME type
         Assert.Equal(HttpStatusCode.BadRequest,
@@ -193,6 +194,35 @@ public sealed class RecipeScanTests(WebApplicationFactory<GatewayUser> factory) 
     }
 
     [Fact]
+    public void Sanitizer_normalizes_structured_bullet_steps_and_strips_outer_numbering()
+    {
+        var raw = new RawScannedRecipe(
+            Readable: true,
+            Title: "Lasagne",
+            Servings: 4,
+            Lines: [new("Butter", 50m, "g", null)],
+            Steps:
+            [
+                "1. Sauce Béchamel zubereiten:\n• Butter schmelzen.\n* Mehl einrühren.\n1. Milch nach und nach zugießen.",
+                "Schritt 2: Zwiebeln anbraten.",
+                "- Ofen auf 180 °C vorheizen.",
+                "2) Schichten und backen.\n– Sauce verteilen.\n— Käse darüber streuen.",
+            ],
+            Notes: "");
+
+        var sanitized = RecipeScanSanitizer.Sanitize(raw);
+
+        Assert.Equal(
+        [
+            "Sauce Béchamel zubereiten:\n- Butter schmelzen.\n- Mehl einrühren.\n- Milch nach und nach zugießen.",
+            "Zwiebeln anbraten.",
+            "Ofen auf 180 °C vorheizen.",
+            "Schichten und backen.\n- Sauce verteilen.\n- Käse darüber streuen.",
+        ],
+        sanitized.Steps);
+    }
+
+    [Fact]
     public void Sanitizer_rejects_unreadable_or_empty_recipes()
     {
         Assert.Throws<RecipeScanUnreadableException>(() =>
@@ -245,7 +275,12 @@ public sealed class RecipeScanTests(WebApplicationFactory<GatewayUser> factory) 
         Assert.Equal("recipe-scan", doc.RootElement.GetProperty("model").GetString());
         Assert.False(doc.RootElement.TryGetProperty("temperature", out _));
         Assert.False(doc.RootElement.TryGetProperty("reasoning_effort", out _));
-        Assert.True(doc.RootElement.GetProperty("response_format").GetProperty("json_schema").GetProperty("strict").GetBoolean());
+        var schema = doc.RootElement.GetProperty("response_format").GetProperty("json_schema");
+        Assert.True(schema.GetProperty("strict").GetBoolean());
+        Assert.Contains("4 to 8", schema.GetProperty("schema").GetProperty("properties").GetProperty("steps").GetProperty("description").GetString());
+        var systemText = doc.RootElement.GetProperty("messages")[0].GetProperty("content").GetString();
+        Assert.Contains("1 to 10", systemText);
+        Assert.Contains("4 to 8", systemText);
         var userContent = doc.RootElement.GetProperty("messages")[1].GetProperty("content");
         Assert.Equal(3, userContent.GetArrayLength());
 

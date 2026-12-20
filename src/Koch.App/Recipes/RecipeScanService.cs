@@ -11,58 +11,71 @@ namespace Koch.App.Recipes;
 
 public sealed class RecipeScanException(string message, Exception? inner = null) : Exception(message, inner);
 
+public sealed record StagedScanPhoto(Guid Id, string Name, ScanImageJson Image, int ByteCount, string PreviewUrl);
+
 public sealed class RecipeScanService(HttpClient http, AccountService account, AppText text)
 {
-    public async Task<ScannedRecipeJson> ScanAsync(IReadOnlyList<IBrowserFile> files, CancellationToken cancellationToken = default)
+    public async Task<StagedScanPhoto> PrepareAsync(IBrowserFile file, CancellationToken cancellationToken = default)
     {
-        if (files.Count is < 1 or > RecipeScanLimits.MaxImages)
+        if (file.ContentType is { Length: > 0 } contentType && !RecipeScanLimits.IsAllowedMediaType(contentType))
+        {
+            throw new RecipeScanException(text.Pick(
+                "Bitte JPEG-, PNG- oder WebP-Fotos wählen.",
+                "Выберите фото в формате JPEG, PNG или WebP."));
+        }
+        if (file.Size > PhotoPaths.MaxUploadBytes)
+        {
+            throw new RecipeScanException(text.Pick(
+                $"Das Foto ist zu groß (höchstens {PhotoPaths.MaxUploadBytes / 1024 / 1024} MB).",
+                $"Фото слишком большое (не больше {PhotoPaths.MaxUploadBytes / 1024 / 1024} МБ)."));
+        }
+
+        byte[] bytes;
+        string mediaType;
+        try
+        {
+            (mediaType, bytes) = await ReadImageAsync(file, cancellationToken);
+        }
+        catch (IOException e)
+        {
+            throw new RecipeScanException(text.Pick(
+                $"Das Foto ist zu groß (höchstens {RecipeScanLimits.MaxImageBytes / 1024 / 1024} MB).",
+                $"Фото слишком большое (не больше {RecipeScanLimits.MaxImageBytes / 1024 / 1024} МБ)."), e);
+        }
+
+        if (bytes.Length is < 1 or > RecipeScanLimits.MaxImageBytes)
+        {
+            throw new RecipeScanException(text.Pick(
+                $"Das Foto ist zu groß (höchstens {RecipeScanLimits.MaxImageBytes / 1024 / 1024} MB).",
+                $"Фото слишком большое (не больше {RecipeScanLimits.MaxImageBytes / 1024 / 1024} МБ)."));
+        }
+
+        var base64 = Convert.ToBase64String(bytes);
+        return new StagedScanPhoto(Guid.NewGuid(), file.Name, new ScanImageJson(mediaType, base64), bytes.Length, $"data:{mediaType};base64,{base64}");
+    }
+
+    public async Task<ScannedRecipeJson> ScanAsync(IReadOnlyList<StagedScanPhoto> photos, CancellationToken cancellationToken = default)
+    {
+        if (photos.Count is < 1 or > RecipeScanLimits.MaxImages)
         {
             throw new RecipeScanException(text.Pick(
                 $"Bitte höchstens {RecipeScanLimits.MaxImages} Fotos wählen.",
                 $"Выберите не больше {RecipeScanLimits.MaxImages} фото."));
         }
 
-        var encoded = new List<ScanImageJson>(files.Count);
-        long totalBytes = 0;
-        foreach (var file in files)
+        var totalBytes = photos.Sum(static photo => (long)photo.ByteCount);
+        if (totalBytes > RecipeScanLimits.MaxTotalImageBytes)
         {
-            if (file.ContentType is { Length: > 0 } contentType && !RecipeScanLimits.IsAllowedMediaType(contentType))
-            {
-                throw new RecipeScanException(text.Pick(
-                    "Bitte JPEG-, PNG- oder WebP-Fotos wählen.",
-                    "Выберите фото в формате JPEG, PNG или WebP."));
-            }
-            if (file.Size > PhotoPaths.MaxUploadBytes)
-            {
-                throw new RecipeScanException(text.Pick(
-                    $"Das Foto ist zu groß (höchstens {PhotoPaths.MaxUploadBytes / 1024 / 1024} MB).",
-                    $"Фото слишком большое (не больше {PhotoPaths.MaxUploadBytes / 1024 / 1024} МБ)."));
-            }
-
-            var (mediaType, bytes) = await ReadImageAsync(file, cancellationToken);
-            if (bytes.Length > RecipeScanLimits.MaxImageBytes)
-            {
-                throw new RecipeScanException(text.Pick(
-                    $"Das Foto ist zu groß (höchstens {RecipeScanLimits.MaxImageBytes / 1024 / 1024} MB).",
-                    $"Фото слишком большое (не больше {RecipeScanLimits.MaxImageBytes / 1024 / 1024} МБ)."));
-            }
-
-            totalBytes += bytes.Length;
-            if (totalBytes > RecipeScanLimits.MaxTotalImageBytes)
-            {
-                throw new RecipeScanException(text.Pick(
-                    $"Die Fotos sind zusammen zu groß (höchstens {RecipeScanLimits.MaxTotalImageBytes / 1024 / 1024} MB).",
-                    $"Общий размер фото слишком большой (не больше {RecipeScanLimits.MaxTotalImageBytes / 1024 / 1024} МБ)."));
-            }
-
-            encoded.Add(new ScanImageJson(mediaType, Convert.ToBase64String(bytes)));
+            throw new RecipeScanException(text.Pick(
+                $"Die Fotos sind zusammen zu groß (höchstens {RecipeScanLimits.MaxTotalImageBytes / 1024 / 1024} MB).",
+                $"Общий размер фото слишком большой (не больше {RecipeScanLimits.MaxTotalImageBytes / 1024 / 1024} МБ)."));
         }
 
         try
         {
             using var response = await http.PostAsJsonAsync(
                 new Uri("api/recipes/scan", UriKind.Relative),
-                new ScanRecipeRequestJson(encoded),
+                new ScanRecipeRequestJson([.. photos.Select(static p => p.Image)]),
                 RecipesJson.Default.ScanRecipeRequestJson,
                 cancellationToken);
 

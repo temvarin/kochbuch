@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Koch.Contracts;
 using Koch.Domain.Kernel;
 using Koch.Domain.Measures;
@@ -16,7 +17,7 @@ internal sealed record RawScannedRecipe(
     IReadOnlyList<string>? Steps,
     string? Notes);
 
-internal static class RecipeScanSanitizer
+internal static partial class RecipeScanSanitizer
 {
     private static readonly Dictionary<string, Unit> UnitSynonyms = BuildUnitSynonyms();
 
@@ -34,7 +35,7 @@ internal static class RecipeScanSanitizer
             .Take(Recipe.MaxLines)
             .ToList();
         var steps = (raw.Steps ?? [])
-            .Select(Text.Block)
+            .Select(SanitizeStep)
             .Where(static step => step.Length > 0)
             .Select(static step => Truncate(step, Recipe.MaxStep))
             .Take(Recipe.MaxSteps)
@@ -83,6 +84,43 @@ internal static class RecipeScanSanitizer
 
         return new LineJson(ingredient, amount, note);
     }
+
+    internal static string SanitizeStep(string? raw)
+    {
+        var block = Text.Block(raw);
+        if (block.Length == 0) return "";
+
+        var lines = block
+            .Split('\n')
+            .Select(static line => line.Trim())
+            .Where(static line => line.Length > 0)
+            .ToList();
+        if (lines.Count == 0) return "";
+
+        var strippedOuter = OuterStepPrefix().Replace(lines[0], "").TrimStart();
+        if (strippedOuter.Length > 0) lines[0] = strippedOuter;
+        if (lines.Count == 1)
+        {
+            var strippedBullet = BulletOrNumberPrefix().Replace(lines[0], "").TrimStart();
+            if (strippedBullet.Length > 0) lines[0] = strippedBullet;
+            return lines[0];
+        }
+
+        for (var i = 1; i < lines.Count; i++)
+        {
+            var match = BulletOrNumberPrefix().Match(lines[i]);
+            if (match.Success)
+                lines[i] = $"- {lines[i][match.Length..].TrimStart()}";
+        }
+
+        return string.Join('\n', lines.Where(static line => line.Length > 0));
+    }
+
+    [GeneratedRegex(@"^(?:(?:Schritt|Шаг|Step)\s+\d+\s*[:.)\-–—]\s*|\d+\s*[.)]\s+)", RegexOptions.IgnoreCase)]
+    private static partial Regex OuterStepPrefix();
+
+    [GeneratedRegex(@"^(?:[•*–—-]\s+|\d+\s*[.)]\s+)")]
+    private static partial Regex BulletOrNumberPrefix();
 
     internal static bool TryMapUnit(string rawUnit, out Unit unit)
     {

@@ -67,12 +67,27 @@ public sealed class RecipeScanTests : AppTestContext
         };
 
         var page = Render<RecipeEdit>();
-        var scanInput = page.FindComponents<InputFile>().Single(c => c.Markup.Contains("scan-input", StringComparison.Ordinal));
-        scanInput.UploadFiles(
-            InputFileContent.CreateFromBinary(ValidJpeg, "page1.jpg", contentType: "image/jpeg"),
-            InputFileContent.CreateFromBinary(ValidPng, "page2.png", contentType: "image/png"));
+        IRenderedComponent<InputFile> ScanInput() =>
+            page.FindComponents<InputFile>().Single(c => c.Markup.Contains("scan-input", StringComparison.Ordinal));
+
+        // Add photos one by one, remove one, add another, then trigger scan
+        ScanInput().UploadFiles(InputFileContent.CreateFromBinary(ValidJpeg, "page1.jpg", contentType: "image/jpeg"));
+        page.WaitForAssertion(() => Assert.Single(page.FindAll("[data-testid=scan-thumbs] li")));
+
+        ScanInput().UploadFiles(InputFileContent.CreateFromBinary(ValidWebP(), "discard.webp", contentType: "image/webp"));
+        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll("[data-testid=scan-thumbs] li").Count));
+
+        page.FindAll("[data-testid=scan-remove]")[1].Click();
+        Assert.Single(page.FindAll("[data-testid=scan-thumbs] li"));
+
+        ScanInput().UploadFiles(InputFileContent.CreateFromBinary(ValidPng, "page2.png", contentType: "image/png"));
+        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll("[data-testid=scan-thumbs] li").Count));
+        Assert.Null(received); // Nothing sent until the user clicks scan
+
+        page.Find("[data-testid=scan-run]").Click();
 
         page.WaitForAssertion(() => Assert.Contains("Ausgefüllt", page.Find("[data-testid=scan-status]").TextContent));
+        Assert.Empty(page.FindAll("[data-testid=scan-thumbs]"));
         Assert.Equal(2, received!.Count);
         Assert.Equal(["image/jpeg", "image/png"], received.Select(i => i.MediaType));
 
@@ -82,6 +97,7 @@ public sealed class RecipeScanTests : AppTestContext
         Assert.Equal(3, page.FindAll("[data-testid=step]").Count); // 2 steps + 1 trailing empty
 
         page.Find("[data-testid=save]").Click();
+        await WaitFor(() => Sync.HasUnsyncedChanges);
         AfterSave();
 
         await WaitFor(() => !Sync.HasUnsyncedChanges);
@@ -104,37 +120,74 @@ public sealed class RecipeScanTests : AppTestContext
         IRenderedComponent<InputFile> ScanInput() =>
             page.FindComponents<InputFile>().Single(c => c.Markup.Contains("scan-input", StringComparison.Ordinal));
 
-        // More than 3 photos
+        // More than 10 photos
         ScanInput().UploadFiles(
-            InputFileContent.CreateFromBinary(ValidJpeg, "1.jpg", contentType: "image/jpeg"),
-            InputFileContent.CreateFromBinary(ValidJpeg, "2.jpg", contentType: "image/jpeg"),
-            InputFileContent.CreateFromBinary(ValidJpeg, "3.jpg", contentType: "image/jpeg"),
-            InputFileContent.CreateFromBinary(ValidJpeg, "4.jpg", contentType: "image/jpeg"));
-        page.WaitForAssertion(() => Assert.Contains("höchstens 3 Fotos", page.Find("[data-testid=scan-error]").TextContent));
+            Enumerable.Range(1, RecipeScanLimits.MaxImages + 1)
+                .Select(i => InputFileContent.CreateFromBinary(ValidJpeg, $"{i}.jpg", contentType: "image/jpeg"))
+                .ToArray());
+        page.WaitForAssertion(() => Assert.Contains($"höchstens {RecipeScanLimits.MaxImages} Fotos", page.Find("[data-testid=scan-error]").TextContent));
+
+        // Stage one photo to exercise server-side error flows
+        ScanInput().UploadFiles(InputFileContent.CreateFromBinary(ValidJpeg, "cat.jpg", contentType: "image/jpeg"));
+        page.WaitForAssertion(() => Assert.Single(page.FindAll("[data-testid=scan-thumbs] li")));
 
         // 422 Unreadable in German
         Server.OnScan = (_, _) => throw new RecipeScanUnreadableException("Not a recipe.");
-        ScanInput().UploadFiles(InputFileContent.CreateFromBinary(ValidJpeg, "cat.jpg", contentType: "image/jpeg"));
+        page.Find("[data-testid=scan-run]").Click();
         page.WaitForAssertion(() => Assert.Contains("kein Rezept", page.Find("[data-testid=scan-error]").TextContent));
 
         // Switch to Russian -> 503 Unavailable
         Services.GetRequiredService<UnitNames>().Choose(UnitLanguage.Russian);
         Server.OnScan = (_, _) => throw new RecipeScanUnavailableException("Upstream error.");
-        ScanInput().UploadFiles(InputFileContent.CreateFromBinary(ValidJpeg, "page.jpg", contentType: "image/jpeg"));
+        page.Find("[data-testid=scan-run]").Click();
         page.WaitForAssertion(() => Assert.Contains("Без подключения", page.Find("[data-testid=scan-error]").TextContent));
 
         // Offline
         Server.Offline = true;
-        ScanInput().UploadFiles(InputFileContent.CreateFromBinary(ValidJpeg, "page.jpg", contentType: "image/jpeg"));
+        page.Find("[data-testid=scan-run]").Click();
         page.WaitForAssertion(() => Assert.Contains("Без подключения", page.Find("[data-testid=scan-error]").TextContent));
 
         // Expired session (401)
         Server.Offline = false;
         Server.User = null;
-        ScanInput().UploadFiles(InputFileContent.CreateFromBinary(ValidJpeg, "page.jpg", contentType: "image/jpeg"));
+        page.Find("[data-testid=scan-run]").Click();
         await WaitFor(() => Services.GetRequiredService<AccountService>().Status == AccountStatus.SignedOut);
         page.WaitForAssertion(() => Assert.Empty(page.FindAll("[data-testid=scan-card]")));
     }
+
+    [Fact]
+    public void Structured_bullet_steps_render_in_recipe_view_and_cook_mode_with_ingredient_chips()
+    {
+        var id = Guid.NewGuid();
+        var recipe = new Recipe(
+            id,
+            "Lasagne",
+            4,
+            [
+                new RecipeLine("Butter", new Quantity(50, Unit.Gramm)),
+                new RecipeLine("Mehl", new Quantity(50, Unit.Gramm)),
+                new RecipeLine("Milch", new Quantity(500, Unit.Milliliter)),
+            ],
+            ["Sauce Béchamel zubereiten:\n- Butter schmelzen.\n- Mehl einrühren.\n- Milch zugießen."]);
+        Recipes.Save(recipe);
+
+        var view = Render<RecipeView>(p => p.Add(x => x.Id, id));
+        Assert.Equal("Sauce Béchamel zubereiten:", view.Find(".steps .step-lead").TextContent);
+        Assert.Equal(
+            ["Butter schmelzen.", "Mehl einrühren.", "Milch zugießen."],
+            view.FindAll(".steps .step-bullets li").Select(static li => li.TextContent));
+
+        var cook = Render<CookMode>(p => p.Add(x => x.Id, id));
+        var stepText = cook.Find("[data-testid=step-text]");
+        Assert.Contains("structured", stepText.ClassList);
+        Assert.Equal("Sauce Béchamel zubereiten:", stepText.QuerySelector(".step-lead")!.TextContent);
+        Assert.Equal(3, stepText.QuerySelectorAll(".step-bullets li").Length);
+        Assert.Equal(
+            ["50 g Butter", "50 g Mehl", "500 ml Milch"],
+            cook.FindAll("[data-testid=needed] li").Select(static li => li.TextContent.Trim()));
+    }
+
+    private static byte[] ValidWebP() => [0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50];
 
     private static async Task WaitFor(Func<bool> condition)
     {

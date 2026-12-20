@@ -22,16 +22,49 @@ else
     <div class="recipe-form">
         @if (Id is null && Account.Status == AccountStatus.SignedIn)
         {
-            <section class="card scan-card" data-testid="scan-card" aria-busy="@scanning">
-                <label class="btn @(scanning ? "disabled" : "")">
+            var scanBusy = scanning || preparingScan;
+            var pickerDisabled = scanBusy || scanPhotos.Count >= RecipeScanLimits.MaxImages;
+            <section class="card scan-card" data-testid="scan-card" aria-busy="@scanBusy">
+                @if (scanPhotos.Count > 0)
+                {
+                    <ul class="scan-thumbs" data-testid="scan-thumbs">
+                        @for (var i = 0; i < scanPhotos.Count; i++)
+                        {
+                            var photo = scanPhotos[i];
+                            var pageNumber = i + 1;
+                            <li @key="photo.Id">
+                                <img src="@photo.PreviewUrl" alt="@Text.Pick($"Rezeptfoto {pageNumber}", $"Фото рецепта {pageNumber}")" />
+                                <span class="scan-page" aria-hidden="true">@pageNumber</span>
+                                <button type="button" class="scan-remove" data-testid="scan-remove" disabled="@scanBusy"
+                                        aria-label="@Text.Pick($"Foto {pageNumber} entfernen", $"Убрать фото {pageNumber}")"
+                                        @onclick="() => scanPhotos.Remove(photo)"><Icon Name="close" /></button>
+                            </li>
+                        }
+                    </ul>
+                }
+                <label class="btn @(pickerDisabled ? "disabled" : "")">
                     <Icon Name="camera" />
-                    @Text.Pick("Aus Rezeptfoto ausfüllen", "Заполнить по фото рецепта")
-                    <InputFile class="visually-hidden" accept="@PhotoService.Accept" multiple OnChange="ScanRecipe" disabled="@scanning" data-testid="scan-input" />
+                    @(scanPhotos.Count == 0
+                        ? Text.Pick("Rezeptfotos wählen", "Выбрать фото рецепта")
+                        : Text.Pick($"Weiteres Foto hinzufügen ({scanPhotos.Count}/{RecipeScanLimits.MaxImages})", $"Добавить ещё фото ({scanPhotos.Count}/{RecipeScanLimits.MaxImages})"))
+                    <InputFile @key="scanInputKey" class="visually-hidden" accept="@PhotoService.Accept" multiple OnChange="AddScanPhotos" disabled="@pickerDisabled" data-testid="scan-input" />
                 </label>
+                @if (scanPhotos.Count > 0)
+                {
+                    <button type="button" class="btn primary" data-testid="scan-run" disabled="@scanBusy" @onclick="RunScan">
+                        @Text.Pick(
+                            scanPhotos.Count == 1 ? "Aus 1 Foto ausfüllen" : $"Aus {scanPhotos.Count} Fotos ausfüllen",
+                            $"Заполнить по {scanPhotos.Count} фото")
+                    </button>
+                }
                 <p class="hint">@Text.Pick(
-                    "1–3 Fotos einer Rezeptseite füllen Name, Zutaten und Schritte. Das Gerichtsfoto bleibt frei.",
-                    "1–3 фото страницы с рецептом заполнят название, ингредиенты и шаги. Фото блюда можно добавить отдельно.")</p>
-                @if (scanning)
+                    $"1–{RecipeScanLimits.MaxImages} Fotos (einzeln oder zusammen) füllen Name, Zutaten und Schritte. Das Gerichtsfoto bleibt frei.",
+                    $"1–{RecipeScanLimits.MaxImages} фото (по одному или сразу) заполнят название, ингредиенты и шаги. Фото блюда можно добавить отдельно.")</p>
+                @if (preparingScan)
+                {
+                    <p class="muted" role="status" data-testid="scan-status">@Text.Pick("Foto wird vorbereitet …", "Подготовка фото…")</p>
+                }
+                else if (scanning)
                 {
                     <p class="muted" role="status" data-testid="scan-status">@Text.Pick("Rezept wird erkannt …", "Распознаём рецепт…")</p>
                 }
@@ -112,9 +145,12 @@ else
         {
             <label class="field">
                 <span>@Text.StepLabel(index + 1)</span>
-                <textarea rows="3" @bind="step.Text" @bind:after="KeepEmptyStep" maxlength="@Recipe.MaxStep" data-testid="step"></textarea>
+                <textarea rows="@StepRows(step.Text)" @bind="step.Text" @bind:after="KeepEmptyStep" maxlength="@Recipe.MaxStep" data-testid="step"></textarea>
             </label>
         }
+        <p class="hint">@Text.Pick(
+            "Mit „- “ am Zeilenanfang entstehen Unterpunkte innerhalb eines Schritts.",
+            "Начните строку с «- », чтобы сделать подпункты внутри шага.")</p>
 
         <label class="field">
             <span>@Text.Pick("Notizen", "Заметки")</span>
@@ -153,7 +189,7 @@ else
         {
             <p class="error" role="alert" data-testid="error">@error</p>
         }
-        <button type="button" class="btn primary" data-testid="save" disabled="@scanning" @onclick="Save">@Text.Pick("Speichern", "Сохранить")</button>
+        <button type="button" class="btn primary" data-testid="save" disabled="@(scanning || preparingScan)" @onclick="Save">@Text.Pick("Speichern", "Сохранить")</button>
     </div>
 }
 
@@ -161,15 +197,17 @@ else
     [Parameter] public Guid? Id { get; set; }
 
     private RecipeDraft? draft;
+    private readonly List<StagedScanPhoto> scanPhotos = [];
     private string? error, photoError, preview, scanError, scannedNotice;
-    private bool uploading, scanning;
-    private int attempts;
+    private bool uploading, scanning, preparingScan;
+    private int attempts, scanInputKey;
 
     protected override void OnInitialized() => Account.Changed += OnAccountChanged;
 
     protected override void OnParametersSet()
     {
         draft = Id is { } id ? (Recipes.Find(id) is { } recipe ? RecipeDraft.From(recipe) : null) : new RecipeDraft();
+        scanPhotos.Clear();
         (error, photoError, preview, scanError, scannedNotice) = (null, null, null, null, null);
     }
 
@@ -181,6 +219,8 @@ else
         GC.SuppressFinalize(this);
     }
 
+    private static int StepRows(string text) => Math.Clamp(text.Count(static c => c == '\n') + 2, 3, 8);
+
     private string Shown(RecipeLine line) =>
         $"{(line.Amount is { } q ? Names.Quantity(q) + " " : "")}{line.Ingredient}{(line.Note.Length > 0 ? $", {line.Note}" : "")}";
 
@@ -188,7 +228,7 @@ else
 
     private void Edit(RecipeLine line) => draft!.TryEdit(line, out error, Names.Language);
 
-    private async Task ScanRecipe(InputFileChangeEventArgs e)
+    private async Task AddScanPhotos(InputFileChangeEventArgs e)
     {
         (scanError, scannedNotice) = (null, null);
         IReadOnlyList<IBrowserFile> files;
@@ -201,15 +241,62 @@ else
             scanError = Text.Pick(
                 $"Bitte höchstens {RecipeScanLimits.MaxImages} Fotos wählen.",
                 $"Выберите не больше {RecipeScanLimits.MaxImages} фото.");
+            scanInputKey++;
             return;
         }
-        if (files.Count == 0) return;
+        if (files.Count == 0)
+        {
+            scanInputKey++;
+            return;
+        }
 
+        if (scanPhotos.Count + files.Count > RecipeScanLimits.MaxImages)
+        {
+            scanError = Text.Pick(
+                $"Bitte höchstens {RecipeScanLimits.MaxImages} Fotos wählen.",
+                $"Выберите не больше {RecipeScanLimits.MaxImages} фото.");
+            scanInputKey++;
+            return;
+        }
+
+        preparingScan = true;
+        try
+        {
+            var runningTotal = scanPhotos.Sum(static p => (long)p.ByteCount);
+            foreach (var file in files)
+            {
+                var prepared = await Scanner.PrepareAsync(file);
+                if (runningTotal + prepared.ByteCount > RecipeScanLimits.MaxTotalImageBytes)
+                {
+                    throw new RecipeScanException(Text.Pick(
+                        $"Die Fotos sind zusammen zu groß (höchstens {RecipeScanLimits.MaxTotalImageBytes / 1024 / 1024} MB).",
+                        $"Общий размер фото слишком большой (не больше {RecipeScanLimits.MaxTotalImageBytes / 1024 / 1024} МБ)."));
+                }
+                scanPhotos.Add(prepared);
+                runningTotal += prepared.ByteCount;
+            }
+        }
+        catch (RecipeScanException ex)
+        {
+            scanError = ex.Message;
+        }
+        finally
+        {
+            preparingScan = false;
+            scanInputKey++;
+        }
+    }
+
+    private async Task RunScan()
+    {
+        if (scanPhotos.Count == 0) return;
+        (scanError, scannedNotice) = (null, null);
         scanning = true;
         try
         {
-            var scanned = await Scanner.ScanAsync(files);
+            var scanned = await Scanner.ScanAsync(scanPhotos);
             draft!.ApplyScan(scanned);
+            scanPhotos.Clear();
             scannedNotice = Text.Pick(
                 "Ausgefüllt – bitte kurz prüfen und speichern.",
                 "Готово — проверьте и сохраните.");
